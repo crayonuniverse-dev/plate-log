@@ -103,11 +103,23 @@ textarea.field{min-height:64px;resize:vertical}
 .reorder .card.ex.dragging{transition:none;position:relative;z-index:15;box-shadow:0 10px 28px rgba(0,0,0,.35);outline:2px solid var(--accent, #6b8afd)}
 body.reorder{overflow-anchor:none}
 .lockbtn{font-size:17px}
-.lock{position:fixed;inset:0;z-index:50;background:rgba(0,0,0,.86);-webkit-backdrop-filter:blur(6px);backdrop-filter:blur(6px);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:18px;touch-action:none;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+.lock{position:fixed;inset:0;z-index:50;background:rgba(6,8,14,.94);-webkit-backdrop-filter:blur(8px);backdrop-filter:blur(8px);display:flex;flex-direction:column;align-items:stretch;justify-content:space-between;gap:14px;padding:calc(20px + env(safe-area-inset-top,0px)) 20px calc(28px + env(safe-area-inset-bottom,0px));color:#fff;touch-action:none;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
 .lock[hidden]{display:none}
-.lock .lk-time{font-size:56px;font-weight:700;color:#fff;font-variant-numeric:tabular-nums;letter-spacing:-.02em;min-height:1em}
-.lock .lk-lab{color:rgba(255,255,255,.8);font-size:15px;min-height:1.2em;text-align:center;padding:0 24px}
-.lock .lk-btn{position:relative;overflow:hidden;width:220px;height:64px;border-radius:32px;background:rgba(255,255,255,.14);color:#fff;font-size:16px;font-weight:600;display:flex;align-items:center;justify-content:center;gap:8px;border:1px solid rgba(255,255,255,.25)}
+.lock .lk-body{display:flex;flex-direction:column;gap:14px;flex:1;min-height:0;justify-content:center}
+.lock .lk-top{display:flex;gap:10px}
+.lock .lk-stat{flex:1;background:rgba(255,255,255,.07);border-radius:14px;padding:10px 12px}
+.lock .lk-k{font-size:12px;color:rgba(255,255,255,.6)}
+.lock .lk-v{font-size:22px;font-weight:700;font-variant-numeric:tabular-nums;letter-spacing:-.01em}
+.lock .lk-rest{text-align:center;padding:6px 0}
+.lock .lk-rest .big{font-size:72px;font-weight:800;line-height:1;font-variant-numeric:tabular-nums;letter-spacing:-.03em}
+.lock .lk-rest.warn .big{color:#F2C230}.lock .lk-rest.over .big{color:#6ee7a0}
+.lock .lk-cur{background:rgba(109,143,255,.16);border:1px solid rgba(109,143,255,.4);border-radius:18px;padding:16px}
+.lock .lk-name{font-size:20px;font-weight:700;margin:2px 0 6px}
+.lock .lk-set{font-size:34px;font-weight:800;font-variant-numeric:tabular-nums;letter-spacing:-.02em;line-height:1.15}
+.lock .lk-sub{font-size:14px;color:rgba(255,255,255,.7);margin-top:6px}
+.lock .lk-next{background:rgba(255,255,255,.06);border-radius:14px;padding:12px 14px}
+.lock .lk-next b{font-size:16px}
+.lock .lk-btn{position:relative;overflow:hidden;align-self:center;width:240px;height:64px;border-radius:32px;flex:none;background:rgba(255,255,255,.14);color:#fff;font-size:16px;font-weight:600;display:flex;align-items:center;justify-content:center;gap:8px;border:1px solid rgba(255,255,255,.25)}
 .lock .lk-fill{position:absolute;left:0;top:0;bottom:0;width:0;background:rgba(255,255,255,.28)}
 .lock .lk-btn span{position:relative}
 .ex-name small{display:block;font-weight:500;font-size:12px;color:var(--muted)}
@@ -209,8 +221,7 @@ tr[data-act]{cursor:pointer}
 <div id="restbar" class="restbar" hidden></div>
 <div id="toast" class="toast" hidden></div>
 <div id="lock" class="lock" hidden role="dialog" aria-label="화면 잠금">
-  <div class="lk-time num" id="lk-time"></div>
-  <div class="lk-lab" id="lk-lab">화면이 잠겨 있어요</div>
+  <div class="lk-body" id="lk-body"></div>
   <div class="lk-btn" id="lk-btn"><div class="lk-fill" id="lk-fill"></div><span>🔒 길게 눌러 잠금 풀기</span></div>
 </div>
 
@@ -234,7 +245,7 @@ const LIB = {};
 for (const part in LIB_RAW) for (const [id,name,alias] of LIB_RAW[part])
   LIB['b-'+id] = {id:'b-'+id, name, part, alias, type: ASSIST_IDS.has(id) ? 'assist' : BW_IDS.has(id) ? 'bw' : part === '유산소' ? 'cardio' : 'weight'};
 const TYPES = { weight:'무게 (일반)', assist:'보조 (어시스트 머신)', bw:'맨몸 (+추가 중량)', cardio:'유산소 (강도·분)' };
-const APP_VERSION = '2.4';
+const APP_VERSION = '2.5';
 /* 또미 연동: 운동 기록을 내 xCloud 서버에 올려요. 키는 앱 설정에만 저장(백업·업로드에서 제외) */
 const SYNC_URL = 'https://platelog-api.1wp.site';
 
@@ -1133,12 +1144,55 @@ document.addEventListener('visibilitychange', () => { if (document.visibilitySta
 /* ---------- 화면 잠금: 주머니 속 오터치 방지. 버튼을 1초 길게 눌러야 풀려요 ---------- */
 var screenLocked = false;
 const lockEl = document.getElementById('lock');
+/* 잠금 화면에 보여줄 세트 글자: 25kg × 8회 / 보조 25kg × 8회 / 맨몸 +5kg × 8회 / 강도 6 · 20분 */
+function lockSetText(s, t, u){
+  const k = s.kg, r = s.reps;
+  const reps = r ? `${r}회` : '—회';
+  if (t === 'cardio') return `${k != null && k !== '' ? '강도 ' + fmtNum(k) + ' · ' : ''}${r ? r + '분' : '—분'}`;
+  if (t === 'assist') return `보조 ${k ? fw(Math.abs(k), u) + u : '—'} × ${reps}`;
+  if (t === 'bw') return `${k ? '맨몸 +' + fw(k, u) + u : '맨몸'} × ${reps}`;
+  return `${k != null && k !== '' ? fw(k, u) + u : '—'} × ${reps}`;
+}
+let lockHTML = '';
 function lockSync(){
   if (!screenLocked) return;
-  const bar = document.getElementById('restbar'), t = document.getElementById('rest-time'), l = document.getElementById('rest-lab');
-  const on = bar && !bar.hidden && t;
-  document.getElementById('lk-time').textContent = on ? t.textContent : '';
-  document.getElementById('lk-lab').textContent = on ? l.textContent : '화면이 잠겨 있어요';
+  const c = curDoc(), doc = c && c.kind === 'sessions' ? c.doc : null;
+  const items = (doc && doc.items) || [];
+  let all = 0, done = 0, vol = 0;
+  for (const it of items){ const t = exTypeOf(it.exId, it.part); for (const s of it.sets||[]){ all++; if (s.done){ done++; vol += (effLoad(s.kg, t) || 0) * (s.reps || 0); } } }
+  // 지금 할 세트 = 완료 안 한 첫 세트, 다음 운동 = 그 뒤 운동 중 남은 세트가 있는 첫 운동
+  let ci = -1, cj = -1;
+  for (let i = 0; i < items.length && ci < 0; i++){ const j = (items[i].sets||[]).findIndex(s => !s.done); if (j >= 0){ ci = i; cj = j; } }
+  let ni = -1;
+  for (let i = ci + 1; ci >= 0 && i < items.length; i++){ if ((items[i].sets||[]).some(s => !s.done)){ ni = i; break; } }
+  const elapsed = doc && doc.startedAt ? fmtClock((doc.finishedAt || Date.now()) - doc.startedAt) : '—';
+  const u0 = gUnit();
+  let h = `<div class="lk-top">
+    <div class="lk-stat"><div class="lk-k">운동 시간</div><div class="lk-v">${elapsed}</div></div>
+    <div class="lk-stat"><div class="lk-k">세트</div><div class="lk-v">${done}/${all}</div></div>
+    <div class="lk-stat"><div class="lk-k">볼륨</div><div class="lk-v">${fw(vol, u0)}<small style="font-size:13px">${u0}</small></div></div></div>`;
+  if (rest){
+    const left = rest.endAt - Date.now();
+    const cls = rest.ended || left <= 0 ? 'over' : left <= 10000 ? 'warn' : '';
+    h += `<div class="lk-rest ${cls}"><div class="lk-k">${cls === 'over' ? '휴식 끝 · 다음 세트 시작하세요' : '휴식 중'}</div>
+      <div class="big">${cls === 'over' ? '+' + fmtClock(-left) : fmtClock(left + 999)}</div></div>`;
+  }
+  if (ci >= 0){
+    const it = items[ci], t = exTypeOf(it.exId, it.part), u = t === 'cardio' ? 'kg' : unitFor(it.exId), s = it.sets[cj];
+    const sets = it.sets.length, last = (it.sets||[]).slice(0, cj).filter(x => x.done).pop();
+    h += `<div class="lk-cur"><div class="lk-k">${rest ? '다음 세트' : '지금 할 세트'} · ${cj + 1}/${sets}세트</div>
+      <div class="lk-name">${esc(it.name)}</div>
+      <div class="lk-set">${esc(lockSetText(s, t, u))}</div>
+      <div class="lk-sub">휴식 ${fmtSec(it.rest || prefRest())}${last ? ` · 방금 ${esc(lockSetText(last, t, u))}` : ''}</div></div>`;
+    if (ni >= 0){
+      const n = items[ni], nt = exTypeOf(n.exId, n.part), nu = nt === 'cardio' ? 'kg' : unitFor(n.exId);
+      const nj = n.sets.findIndex(x => !x.done);
+      h += `<div class="lk-next"><div class="lk-k">다음 운동</div><b>${esc(n.name)}</b> <span class="num" style="color:rgba(255,255,255,.75)">· ${n.sets.length}세트 · ${esc(lockSetText(n.sets[nj], nt, nu))}</span></div>`;
+    } else h += `<div class="lk-next"><div class="lk-k">다음 운동</div><b>마지막 운동이에요</b></div>`;
+  } else if (doc){
+    h += `<div class="lk-cur"><div class="lk-name">${all ? '모든 세트를 끝냈어요 👏' : '아직 운동이 없어요'}</div><div class="lk-sub">${doc.startedAt && !doc.finishedAt ? '잠금을 풀고 운동 완료를 눌러 주세요.' : ''}</div></div>`;
+  } else h += `<div class="lk-cur"><div class="lk-name">화면이 잠겨 있어요</div></div>`;
+  if (h !== lockHTML){ lockHTML = h; document.getElementById('lk-body').innerHTML = h; }
 }
 setInterval(lockSync, 250);
 actions.lockScreen = () => {
