@@ -214,7 +214,9 @@ const LIB = {};
 for (const part in LIB_RAW) for (const [id,name,alias] of LIB_RAW[part])
   LIB['b-'+id] = {id:'b-'+id, name, part, alias, type: ASSIST_IDS.has(id) ? 'assist' : BW_IDS.has(id) ? 'bw' : part === '유산소' ? 'cardio' : 'weight'};
 const TYPES = { weight:'무게 (일반)', assist:'보조 (어시스트 머신)', bw:'맨몸 (+추가 중량)', cardio:'유산소 (강도·분)' };
-const APP_VERSION = '2.2';
+const APP_VERSION = '2.3';
+/* 또미 연동: 운동 기록을 내 xCloud 서버에 올려요. 키는 앱 설정에만 저장(백업·업로드에서 제외) */
+const SYNC_URL = 'https://platelog-api.1wp.site';
 
 /* ---------- 상태 ---------- */
 const data = { sessions:{}, routines:{}, custom:{}, settings:{} };
@@ -322,6 +324,7 @@ let nativeSaveT = null;
 function saveLocal(){
   try{ localStorage.setItem(LS_KEY, JSON.stringify(data)); }catch(e){}
   if (NATIVE && NATIVE.saveData){ clearTimeout(nativeSaveT); nativeSaveT = setTimeout(flushNative, 300); }
+  if (typeof scheduleSync === 'function'){ if (syncing) syncPending = true; else scheduleSync(); }
 }
 function flushNative(){
   if (!NATIVE || !NATIVE.saveData) return;
@@ -383,7 +386,7 @@ const loaded = {};
 const allLoaded = () => loaded.sessions && loaded.routines && loaded.custom && loaded.settings;
 
 async function initStore(){
-  if (NATIVE){ mode = 'local'; loadLocal(); render(); return; }
+  if (NATIVE){ mode = 'local'; loadLocal(); render(); scheduleSync(3000); return; }
   try{ db = window.claude && window.claude.use ? await window.claude.use('db') : null; }catch(e){ db = null; }
   if (!db){ mode = 'local'; loadLocal(); render(); return; }
   ['sessions','routines','custom','settings'].forEach(subscribe);
@@ -798,6 +801,10 @@ function renderSheet(){
       <span class="label">기본 무게 단위</span>
       <div class="seg" role="group" aria-label="기본 무게 단위" style="grid-template-columns:1fr 1fr">${['kg','lb'].map(x=>`<button data-act="setUnit" data-u="${x}" aria-pressed="${gUnit()===x}">${x}</button>`).join('')}</div>
       <p class="muted" style="margin:0;font-size:13px">운동마다 따로 바꾸려면 운동 카드의 <b>kg | lb</b> 토글을 누르세요. 기록은 kg으로 저장되고 화면에서만 바뀌어 보여서, 언제든 바꿔도 기존 기록은 그대로예요.</p>
+      ${NATIVE || mode === 'local' ? `<span class="label">또미 연동</span>
+      <input class="field" id="set-sync" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="${syncCfg().key ? '저장됨 · 바꾸려면 새 키 입력' : '동기화 키 붙여넣기'}">
+      <p class="muted" style="margin:0;font-size:13px">기록을 저장하면 내 서버로 보내서 또미가 읽을 수 있어요. <span class="num">${esc(syncStatus())}</span></p>
+      <div class="row"><button class="btn grow small" data-act="saveSync">키 저장</button><button class="btn grow small" data-act="syncNow">지금 보내기</button>${syncCfg().key ? `<button class="btn grow small" data-act="syncOff">끄기</button>` : ''}</div>` : ''}
       <button class="btn block small" data-act="backup">데이터 백업 (JSON 복사)</button>
       <p class="muted num" style="margin:0;font-size:12px;text-align:center">버전 ${APP_VERSION}${NATIVE ? ' · 앱' : ''}</p>`;
   } else if (s.type === 'newEx'){
@@ -813,7 +820,7 @@ function renderSheet(){
       <button class="btn block" data-act="closeSheet">닫기</button>`;
   } else if (s.type === 'backup'){
     inner = `<h2>데이터 백업</h2><p class="muted" style="margin:0;font-size:13px">아래 내용을 복사해서 메모장 등에 보관하세요.</p>
-      <textarea class="field num" id="backup-txt" readonly style="min-height:200px;font-size:11px">${esc(JSON.stringify(data))}</textarea>
+      <textarea class="field num" id="backup-txt" readonly style="min-height:200px;font-size:11px">${esc(backupText())}</textarea>
       <div class="row"><button class="btn grow" data-act="closeSheet">닫기</button><button class="btn grow primary" data-act="copyBackup">복사</button></div>`;
   }
   return `<div class="scrim" data-act="scrim"><div class="sheet" role="dialog" aria-modal="true"><div class="grab"></div><div class="body">${inner}</div></div></div>`;
@@ -849,7 +856,61 @@ function addExercise(c, exId){
   c.doc.items.push({ exId, name:e.name, part:e.part, sets });
   touch(c);
 }
-function backupText(){ return JSON.stringify(data); }
+function backupText(){ const { sync, ...settings } = data.settings || {}; return JSON.stringify({ ...data, settings }); }
+
+/* ---------- 또미 연동 (클라우드 동기화) ---------- */
+const syncCfg = () => (data.settings && data.settings.sync) || {};
+function museExport(){
+  const bw = bodyW();
+  const r1 = v => Math.round(v*10)/10;
+  const workouts = sessionsSorted().map(s => {
+    const st = docStats(s);
+    const exercises = (s.items||[]).map(it => {
+      const t = exTypeOf(it.exId, it.part);
+      const sets = validSets(it.sets).map(x => {
+        if (t === 'cardio') return { minutes: x.reps, ...(x.kg != null ? { intensity: x.kg } : {}) };
+        const k = x.kg || 0, eff = effLoad(k, t);
+        if (t === 'assist') return { assist_kg: r1(Math.abs(k)), reps: x.reps, ...(eff != null ? { effective_kg: r1(eff) } : {}) };
+        if (t === 'bw') return { added_kg: r1(k), reps: x.reps, ...(eff != null ? { effective_kg: r1(eff) } : {}) };
+        return { weight_kg: r1(k), reps: x.reps };
+      });
+      return { name: it.name || exInfo(it.exId)?.name || '운동', part: it.part || exInfo(it.exId)?.part || '', type: t, sets, note: '' };
+    }).filter(e => e.sets.length);
+    const dur = s.startedAt && s.finishedAt ? Math.round((s.finishedAt - s.startedAt)/60000) : null;
+    return { date: s.date, title: docTitle(s), duration_min: dur && dur > 0 && dur < 600 ? dur : null, kcal: st.kcal, total_sets: st.sets, volume_kg: Math.round(st.vol), exercises, bodyweight_kg: bw, memo: s.note || '' };
+  }).filter(w => w.exercises.length);
+  return { app_version: APP_VERSION, bodyweight_kg: bw, workouts };
+}
+var syncT = null, syncing = false, syncPending = false;
+function scheduleSync(delay = 4000){
+  if (!syncCfg().key || mode !== 'local') return;
+  clearTimeout(syncT); syncT = setTimeout(doSync, delay);
+}
+async function doSync(manual){
+  const cfg = syncCfg();
+  if (!cfg.key){ if (manual) toast('동기화 키를 먼저 넣어 주세요.'); return; }
+  if (syncing){ scheduleSync(2000); return; }
+  syncing = true;
+  let ok = false, msg = '';
+  try{
+    const r = await fetch(SYNC_URL + '/api/sync', { method:'POST', headers:{ 'Authorization':'Bearer ' + cfg.key, 'Content-Type':'application/json' }, body: JSON.stringify(museExport()) });
+    ok = r.ok; msg = ok ? '' : (r.status === 401 ? '키가 맞지 않아요' : '서버 오류 ' + r.status);
+  }catch(e){ msg = '인터넷 연결을 확인해 주세요'; }
+  data.settings.sync = { ...syncCfg(), lastAt: Date.now(), lastOk: ok, lastMsg: msg };
+  const pend = syncPending; saveLocal(); // 이 저장은 다시 동기화하지 않아요
+  syncing = false; syncPending = false;
+  if (pend) scheduleSync();
+  if (syncPending){ syncPending = false; scheduleSync(); }
+  if (manual) toast(ok ? '또미에게 기록을 보냈어요' : '보내지 못했어요 · ' + msg);
+  if (ui.sheet && ui.sheet.type === 'settings') render();
+}
+function syncStatus(){
+  const c = syncCfg();
+  if (!c.key) return '꺼져 있어요';
+  if (!c.lastAt) return '키 저장됨 · 아직 보내지 않았어요';
+  const d = new Date(c.lastAt), t = `${d.getMonth()+1}/${d.getDate()} ${String(d.getHours()).padStart(2,'0')}:${String(d.getMinutes()).padStart(2,'0')}`;
+  return c.lastOk ? `마지막 동기화 ${t}` : `${t} 실패 · ${c.lastMsg || ''}`;
+}
 
 const actions = {
   tab: el => { ui.tab = el.dataset.tab; ui.stack = []; ui.sheet = null; render(); window.scrollTo(0,0); },
@@ -978,6 +1039,14 @@ const actions = {
     data.settings.profile = { ...profile(), bodyweight: Math.round(v*10)/10, updatedAt: Date.now() };
     queueSave('settings', 'profile', 0); ui.sheet = null; render(); toast(`체중 ${fmtNum(v)}kg으로 저장했어요`);
   },
+  saveSync: () => {
+    const v = String(document.getElementById('set-sync').value || '').trim();
+    if (v.length < 24){ toast('동기화 키를 그대로 붙여 넣어 주세요.'); return; }
+    data.settings.sync = { key: v };
+    saveLocal(); render(); doSync(true);
+  },
+  syncNow: () => doSync(true),
+  syncOff: () => { delete data.settings.sync; clearTimeout(syncT); saveLocal(); render(); toast('또미 연동을 껐어요'); },
   toggleUnit: el => {
     const id = el.dataset.ex, next = el.dataset.u || (unitFor(id) === 'kg' ? 'lb' : 'kg');
     if (next === unitFor(id)) return;
