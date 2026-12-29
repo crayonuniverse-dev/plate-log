@@ -117,8 +117,9 @@ body.selpad .page{padding-bottom:calc(env(safe-area-inset-bottom,0px) + 110px)}
 .chips{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:6px}
 .chips button{min-height:44px;border-radius:12px;border:0;background:var(--chip);color:var(--sub);font:300 15px Pretendard,system-ui,sans-serif;cursor:pointer;padding:0}
 .chips button[aria-pressed=true]{background:var(--accent);color:#fff;font-weight:600}
-input[type=datetime-local],input[type=text]{width:100%;min-height:48px;font:300 16px Pretendard,system-ui,sans-serif;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:12px;padding:0 14px}
-input:focus-visible,button:focus-visible,.btn:focus-visible,.pick label:focus-within{outline:2px solid var(--accent);outline-offset:2px}
+textarea{display:block;resize:none;overflow:hidden;padding:12px 14px!important;line-height:1.5;min-height:72px!important}
+input[type=datetime-local],input[type=text],textarea{width:100%;min-height:48px;font:300 16px Pretendard,system-ui,sans-serif;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:12px;padding:0 14px}
+input:focus-visible,textarea:focus-visible,button:focus-visible,.btn:focus-visible,.pick label:focus-within{outline:2px solid var(--accent);outline-offset:2px}
 .row{display:grid;grid-template-columns:1fr 1fr;gap:8px}
 .ghost{min-height:44px;border-radius:12px;border:1px solid var(--line);background:transparent;color:var(--sub);font:300 14px Pretendard,system-ui,sans-serif;cursor:pointer}
 .err{background:#FFE9E6;color:#B3261E;border-radius:12px;padding:10px 12px;font-size:14px}
@@ -162,7 +163,7 @@ input:focus-visible,button:focus-visible,.btn:focus-visible,.pick label:focus-wi
   <div class="box">
     <div><div class="lab">끼니 <em>시간에 맞춰 자동 선택</em></div><div class="chips" id="meals"></div></div>
     <div><div class="lab">먹은 시간 <em id="srcNote"></em></div><input id="when" type="datetime-local" step="60"></div>
-    <div><div class="lab">메모 <em>선택</em></div><input id="memo" type="text" maxlength="40" placeholder="현미밥 반 공기, 외식" autocomplete="off"></div>
+    <div><div class="lab">메모 <em id="memoCount">선택 · 200자까지</em></div><textarea id="memo" maxlength="200" rows="2" placeholder="현미밥 반 공기, 닭가슴살, 외식이라 양념 많았음" autocomplete="off"></textarea></div>
     <div class="row"><button class="ghost" id="nowBtn" type="button">지금 시간으로</button><button class="ghost" id="resetBtn" type="button">원래 시간으로</button></div>
     <button class="ghost del" id="delBtn" type="button" hidden>이 기록 삭제</button>
     <div class="err" id="err" hidden></div>
@@ -304,32 +305,48 @@ function sampleImg(){
 }
 
 const F='Pretendard,-apple-system,system-ui,sans-serif';
-/* several photos of one meal -> one picture: rows of up to 2 (3 when 5+), last row stretches */
+/* several photos of one meal -> one picture: 2 columns of equal squares (an odd last one stays square, centred), so nothing gets tiny or stretched */
 function collage(imgs){
   if(imgs.length===1)return imgs[0];
-  const n=imgs.length,cols=n<=4?2:3,rows=Math.ceil(n/cols),W=1600,g=8,cell=Math.round((W-g*(cols-1))/cols);
+  const n=imgs.length,cols=2,rows=Math.ceil(n/cols),W=2000,g=10,cell=Math.round((W-g)/2);
   const c=document.createElement('canvas');c.width=W;c.height=rows*cell+(rows-1)*g;
   const x=c.getContext('2d');x.fillStyle='#fff';x.fillRect(0,0,c.width,c.height);
-  let k=0;
-  for(let r=0;r<rows;r++){
-    const cnt=Math.min(cols,n-r*cols),cw=(W-g*(cnt-1))/cnt,y=r*(cell+g);
-    for(let i=0;i<cnt;i++,k++){
-      const im=imgs[k],iw=im.naturalWidth||im.width,ih=im.naturalHeight||im.height,sc=Math.max(cw/iw,cell/ih),sw=cw/sc,sh=cell/sc;
-      x.drawImage(im,(iw-sw)/2,(ih-sh)/2,sw,sh,i*(cw+g),y,cw,cell);
-    }
-  }
+  imgs.forEach((im,k)=>{
+    const r=Math.floor(k/cols),inRow=Math.min(cols,n-r*cols),i=k%cols;
+    const x0=inRow===1?(W-cell)/2:i*(cell+g),y0=r*(cell+g);
+    const iw=im.naturalWidth||im.width,ih=im.naturalHeight||im.height,sc=Math.max(cell/iw,cell/ih),sw=cell/sc,sh=cell/sc;
+    x.drawImage(im,(iw-sw)/2,(ih-sh)/2,sw,sh,x0,y0,cell,cell);
+  });
   return c;
+}
+/* break memo into lines that fit; prefers spaces, falls back to characters (Korean) */
+function wrap(x,t,maxW){
+  const out=[];
+  for(const para of t.split(/\n/)){
+    let line='';
+    for(const ch of para){
+      const tryL=line+ch;
+      if(x.measureText(tryL).width<=maxW||!line){line=tryL;continue}
+      const sp=line.lastIndexOf(' ');
+      if(sp>0&&ch!==' '){out.push(line.slice(0,sp));line=line.slice(sp+1)+ch}
+      else{out.push(line);line=ch===' '?'':ch}
+    }
+    out.push(line);
+  }
+  return out.map(l=>l.trim()).filter((l,i,a)=>l||i<a.length-1);
 }
 function stampCanvas(it){
   const img=it.sample?it.img:(it.comp||(it.comp=collage(it.imgs))),w=img.naturalWidth||img.width,h=img.naturalHeight||img.height;
-  const s=Math.min(1,1600/Math.max(w,h)),Wd=Math.round(w*s),H=Math.round(h*s);
-  const u=Math.max(Wd,H*.75)/100,memoTxt=it.memo.trim();
-  const bar=Math.round(u*17+(memoTxt?u*5.5:0));
+  const lim=(!it.sample&&it.imgs.length>1)?2400:1600,s=Math.min(1,lim/Math.max(w,h)),Wd=Math.round(w*s),H=Math.round(h*s);
+  const u=Math.min(Wd,Math.max(Wd,H*.75))/100,memoTxt=it.memo.trim(),p=u*5;
+  let lines=[];
+  if(memoTxt){const mx=document.createElement('canvas').getContext('2d');mx.font=`300 ${u*3.6}px ${F}`;lines=wrap(mx,memoTxt,Wd-p*2).slice(0,8)}
+  const bar=Math.round(u*17+(lines.length?u*(2+lines.length*5.2):0));
   const c=document.createElement('canvas');c.width=Wd;c.height=H+bar;
   const x=c.getContext('2d');
   x.drawImage(img,0,0,Wd,H);
   x.fillStyle='#FFFFFF';x.fillRect(0,H,Wd,bar);
-  const d=it.date,p=u*5,base=H+u*12;
+  const d=it.date,base=H+u*12;
   x.textBaseline='alphabetic';x.fillStyle=INK;
   x.font=`200 ${u*11}px ${F}`;
   const tm=`${pad(d.getHours())}:${pad(d.getMinutes())}`;x.fillText(tm,p,base);
@@ -339,7 +356,7 @@ function stampCanvas(it){
   x.font=`300 ${u*3.3}px ${F}`;x.fillStyle='#6B746A';
   x.fillText(`${d.getMonth()+1}월 ${d.getDate()}일 ${DAYS[d.getDay()]}요일`,dx,base);
   const bs=u*14;drawBlob(x,moodOf(it.meal),Wd-p-bs+u*1.5,H+u*1.4,bs);
-  if(memoTxt){x.fillStyle='#4A5249';x.font=`300 ${u*3.6}px ${F}`;x.fillText(memoTxt,p,H+u*19,Wd-p*2)}
+  if(lines.length){x.fillStyle='#4A5249';x.font=`300 ${u*3.6}px ${F}`;lines.forEach((l,i)=>x.fillText(l,p,H+u*(19+i*5.2)))}
   return c;
 }
 const ensureImgs=async it=>{if(!it.sample&&!it.imgs){it.imgs=await Promise.all(it.urls.map(loadUrl));it.comp=null}};
@@ -371,7 +388,7 @@ async function show(){
   $('hlMeal').textContent=it.meal;
   setBlob(moodOf(it.meal));
   document.querySelectorAll('#meals button').forEach(b=>b.setAttribute('aria-pressed',b.dataset.m===it.meal));
-  when.value=toLocal(it.date);memo.value=it.memo;
+  when.value=toLocal(it.date);memo.value=it.memo;fitMemo();
   $('srcNote').textContent=it.src;
   $('sampleTag').hidden=!it.sample;
   $('shareBtn').setAttribute('aria-disabled',!!it.sample);$('saveBtn').setAttribute('aria-disabled',!!it.sample);
@@ -419,7 +436,8 @@ $('camOpen').addEventListener('click',()=>openCam(null));
 $('galIn').addEventListener('change',e=>{addFiles([...e.target.files],false);e.target.value=''});
 $('meals').addEventListener('click',e=>{const b=e.target.closest('button');if(!b||!items[cur])return;items[cur].meal=b.dataset.m;persist(items[cur]);show()});
 when.addEventListener('change',()=>{const it=items[cur];if(!it||!when.value)return;const d=new Date(when.value);if(isNaN(d))return;const wasAuto=it.meal===autoMeal(it.date);it.date=d;if(wasAuto)it.meal=autoMeal(d);it.src='직접 수정';sortItems();cur=items.indexOf(it);persist(it);show()});
-let mt;memo.addEventListener('input',()=>{const it=items[cur];if(!it)return;it.memo=memo.value;persist(it);clearTimeout(mt);mt=setTimeout(()=>draw(it),250)});
+const fitMemo=()=>{memo.style.height='auto';memo.style.height=memo.scrollHeight+2+'px';const n=memo.value.length;$('memoCount').textContent=n?`${n} / 200`:'선택 · 200자까지'};
+let mt;memo.addEventListener('input',()=>{fitMemo();const it=items[cur];if(!it)return;it.memo=memo.value;persist(it);clearTimeout(mt);mt=setTimeout(()=>draw(it),250)});
 $('nowBtn').addEventListener('click',()=>{const it=items[cur];if(!it)return;it.date=new Date();it.meal=autoMeal(it.date);it.src='지금 시간';sortItems();cur=items.indexOf(it);persist(it);show()});
 $('resetBtn').addEventListener('click',()=>{const it=items[cur];if(!it)return;it.date=new Date(it.orig);it.meal=autoMeal(it.date);it.src='원래 시간';sortItems();cur=items.indexOf(it);persist(it);show()});
 async function shareFiles(files,note){
